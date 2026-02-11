@@ -1,98 +1,121 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
-
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import React, { useEffect, useState } from "react";
+import { View, Text, FlatList, StyleSheet, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
+import { router } from "expo-router";
+import { getProducts } from "../../src/services/productsService";
+import { addToCart } from "../../src/services/cartService";
+import useAuth from "../../src/hooks/useAuth";
+import { db, collection, onSnapshot, query } from "../../src/firebase/firestore";
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const [products, setProducts] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [reviews, setReviews] = useState<any[]>([]);
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  const { user } = useAuth();
+
+  useEffect(() => {
+    loadProducts();
+    // Listen for reviews to update ratings in realtime
+    const unsub = onSnapshot(collection(db, "reviews"), (snap) => {
+      const list = snap.docs.map(doc => doc.data());
+      setReviews(list);
+    });
+    return () => unsub();
+  }, []);
+
+  const loadProducts = async () => {
+    try {
+      const data = await getProducts();
+      setProducts(data);
+    } catch (e) {
+      console.error("Failed to load products", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAddToCart = async (product: any, e: any) => {
+    e.stopPropagation(); // Prevent navigation to details
+    if (!user) return;
+    try {
+      await addToCart(user.uid, product, 1);
+      Alert.alert("Success", "Added to cart");
+    } catch (e) {
+      console.error("Add to cart failed", e);
+      Alert.alert("Error", "Could not add to cart");
+    }
+  };
+
+  const getProductRating = (productId: string) => {
+    const productReviews = reviews.filter(r => r.productId === productId);
+    if (productReviews.length === 0) return 0;
+    const sum = productReviews.reduce((acc, r) => acc + r.rating, 0);
+    return (sum / productReviews.length).toFixed(1);
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#007AFF" />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <Text style={styles.headerTitle}>Products</Text>
+      <FlatList
+        data={products}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.list}
+        numColumns={2}
+        renderItem={({ item }) => {
+          const rating = getProductRating(item.id);
+          return (
+            <TouchableOpacity
+              style={styles.card}
+              onPress={() => router.push({ pathname: "/product-details", params: { id: item.id } })}
+            >
+              <View style={styles.imagePlaceholder}>
+                <Text style={styles.imageText}>{item.name[0]}</Text>
+              </View>
+              <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
+              <View style={styles.ratingRow}>
+                <Text style={styles.ratingText}>⭐ {Number(rating) > 0 ? rating : "New"}</Text>
+              </View>
+              <Text style={styles.price}>₹ {item.price}</Text>
+              <TouchableOpacity style={styles.addButton} onPress={(e) => handleAddToCart(item, e)}>
+                <Text style={styles.addButtonText}>Add to Cart</Text>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          );
+        }}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  container: { flex: 1, backgroundColor: "#fff", paddingTop: 40 },
+  headerTitle: { fontSize: 28, fontWeight: "bold", paddingHorizontal: 16, marginBottom: 16 },
+  center: { flex: 1, justifyContent: "center", alignItems: "center" },
+  list: { padding: 8 },
+  card: {
+    flex: 1,
+    margin: 8,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#f9f9f9",
+    borderWidth: 1,
+    borderColor: "#eee",
+    elevation: 2,
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-  },
+  imagePlaceholder: { height: 120, backgroundColor: "#eee", borderRadius: 8, justifyContent: "center", alignItems: "center", marginBottom: 8 },
+  imageText: { fontSize: 40, color: "#ccc", fontWeight: "bold" },
+  name: { fontSize: 16, fontWeight: "bold", marginBottom: 4 },
+  ratingRow: { flexDirection: "row", alignItems: "center", marginBottom: 4 },
+  ratingText: { fontSize: 12, color: "#666" },
+  price: { fontSize: 16, fontWeight: "600", color: "#007AFF", marginBottom: 8 },
+  addButton: { backgroundColor: "#000", paddingVertical: 8, borderRadius: 6, alignItems: "center" },
+  addButtonText: { color: "#fff", fontSize: 12, fontWeight: "bold" },
 });
